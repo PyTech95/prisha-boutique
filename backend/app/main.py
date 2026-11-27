@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import routes_admin, routes_store
+from . import routes_account, routes_admin, routes_store
 from .config import settings
 from .db import ensure_indexes, get_db
 from .seed import bootstrap, seed_database
@@ -32,6 +32,7 @@ app.add_middleware(
     CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"],
 )
 app.include_router(routes_store.router)
+app.include_router(routes_account.router)
 app.include_router(routes_admin.router)
 
 

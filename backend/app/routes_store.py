@@ -1,29 +1,42 @@
-"""Public API used by the shop (no login)."""
+"""API used by the shop.
+
+Browsing and pricing a cart need no login. Placing an order needs a signed-in customer (see routes_account.py).
+"""
 import re
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from . import logic
 from .config import settings
 from .db import get_db, out
 from .schemas import OrderIn, PaymentIn, PhoneIn, QuoteIn, clean_phone
-from .seed import CATEGORIES, SIZES
+from .security import current_customer, optional_customer
+from .seed import CATEGORIES, DEMO_CUSTOMER, SIZES
 
 router = APIRouter(prefix="/api", tags=["shop"])
 
 PUBLIC_PRODUCT = {"opening": 0}  # everything except the opening-stock figure
 
 
-def _order_for(order_id: str, phone: str) -> dict:
-    """Customers open an order with its number plus the mobile number used at checkout."""
+NO_ORDER = "No order matches that order number and mobile number."
+
+
+def _order_for(order_id: str, phone: Optional[str], account: Optional[dict]) -> dict:
+    """An order opens for the signed-in customer who placed it, or for anyone who has the order
+    number together with the mobile number given at checkout (the tracking form)."""
+    order = get_db().orders.find_one({"_id": order_id.strip().upper()})
+    if order and account and order.get("customerId") == account["_id"]:
+        return order
+    if not (phone or "").strip():
+        raise HTTPException(404, "This order is not on your account. Enter the mobile number used for it." if account
+                            else "Sign in to see this order, or enter the mobile number used for it.")
     try:
         phone = clean_phone(phone)
     except ValueError as e:
         raise HTTPException(422, str(e))
-    order = get_db().orders.find_one({"_id": order_id.strip().upper()})
     if not order or order["customer"]["phone"] != phone:
-        raise HTTPException(404, "No order matches that order number and mobile number.")
+        raise HTTPException(404, NO_ORDER)
     return order
 
 
@@ -36,7 +49,9 @@ def config():
         "offerText": s["offerText"], "freeShipAbove": s["freeShipAbove"], "shipFee": s["shipFee"],
         "payment": {"mode": "razorpay" if settings.razorpay_enabled else "demo", "keyId": settings.razorpay_key_id},
     }
-    if settings.demo_mode:  # shown on the admin login page so the demo can be tried
+    if settings.demo_mode:  # shown on the sign-in pages so the demo can be tried
+        cfg["demoCustomer"] = {"label": f"{DEMO_CUSTOMER['name']} (sample customer)", "email": DEMO_CUSTOMER["email"],
+                               "password": settings.demo_admin_password}
         cfg["demoLogins"] = [
             {"label": f"{a['name']} ({'super admin' if a['role'] == 'super' else 'admin'})", "username": a["username"],
              "password": settings.demo_admin_password}
@@ -80,8 +95,8 @@ def cart_quote(body: QuoteIn):
 
 
 @router.post("/orders", status_code=201)
-def place_order(body: OrderIn):
-    order = logic.create_order(get_db(), body)
+def place_order(body: OrderIn, account=Depends(current_customer)):
+    order = logic.create_order(get_db(), body, account)
     result = {"order": logic.public_order(order), "payment": None}
     if order["status"] == "awaiting_payment":
         pay = order["payment"]
@@ -94,17 +109,17 @@ def place_order(body: OrderIn):
 
 
 @router.post("/orders/{order_id}/payment")
-def settle_payment(order_id: str, body: PaymentIn):
-    order = _order_for(order_id, body.phone)
+def settle_payment(order_id: str, body: PaymentIn, account=Depends(optional_customer)):
+    order = _order_for(order_id, body.phone, account)
     return logic.public_order(logic.settle_payment(get_db(), order, body))
 
 
 @router.get("/orders/{order_id}")
-def track_order(order_id: str, phone: str):
-    return logic.public_order(_order_for(order_id, phone))
+def track_order(order_id: str, phone: Optional[str] = None, account=Depends(optional_customer)):
+    return logic.public_order(_order_for(order_id, phone, account))
 
 
 @router.post("/orders/{order_id}/cancel")
-def cancel_order(order_id: str, body: PhoneIn):
-    order = _order_for(order_id, body.phone)
+def cancel_order(order_id: str, body: PhoneIn, account=Depends(optional_customer)):
+    order = _order_for(order_id, body.phone, account)
     return logic.public_order(logic.change_status(get_db(), order, "cancelled", "Customer", note="Cancelled by customer"))

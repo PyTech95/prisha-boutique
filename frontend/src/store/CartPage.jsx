@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ErrorNote, Img, Loading } from "../components.jsx";
 import { api } from "../lib/api.js";
 import { money, useAsync } from "../lib/format.js";
-import { useStore } from "./StoreContext.jsx";
+import { accountLink, useStore } from "./StoreContext.jsx";
 
 /** Ask the backend to price the cart. Prices, stock and coupons are always checked on the server. */
 export function useQuote() {
@@ -27,7 +27,7 @@ export function Summary({ quote }) {
 }
 
 export default function CartPage() {
-  const { cart, coupon, setCoupon, setQty, removeItem } = useStore();
+  const { cart, coupon, customer, setCoupon, setQty, removeItem } = useStore();
   const { data: quote, error, loading, reload } = useQuote();
   const [code, setCode] = useState(coupon);
 
@@ -87,7 +87,10 @@ export default function CartPage() {
             {blocked && <p className="form-error" style={{ marginTop: 12 }} role="alert">{quote.problems[0]} Update the cart to continue.</p>}
             {blocked
               ? <button className="btn btn-block" style={{ marginTop: 14 }} disabled>Continue to checkout</button>
-              : <Link className="btn btn-block" style={{ marginTop: 14 }} to="/checkout">Continue to checkout</Link>}
+              : customer
+                ? <Link className="btn btn-block" style={{ marginTop: 14 }} to="/checkout">Continue to checkout</Link>
+                : <Link className="btn btn-block" style={{ marginTop: 14 }} to={accountLink("/checkout", "checkout")}>Sign in to checkout</Link>}
+            {!customer && !blocked && <p className="small muted" style={{ marginTop: 8, textAlign: "center" }}>You need an account to place an order.</p>}
           </div>
         </div>
       </div>

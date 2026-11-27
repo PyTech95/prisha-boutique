@@ -1,10 +1,11 @@
-// Order tracking for customers: one order (with the delivery tracker) and the list of orders placed from this browser.
+// Orders for customers: one order (with the delivery tracker) and the signed-in customer's list of orders.
+// An order also opens without signing in, with its order number plus the mobile number given at checkout.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ConfirmButton, ErrorNote, Img, Loading, PayBadge, StatusBadge } from "../components.jsx";
 import { api } from "../lib/api.js";
 import { fmtDate, fmtDateTime, money, PAY_METHOD, STATUSES, useAsync, useInterval } from "../lib/format.js";
-import { myOrders } from "./StoreContext.jsx";
+import { accountLink, useStore } from "./StoreContext.jsx";
 
 const cleanPhone = (v) => v.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
 
@@ -65,35 +66,38 @@ function TrackForm({ initialId = "" }) {
 export function OrderPage() {
   const { id } = useParams();
   const [params] = useSearchParams();
-  const phone = params.get("phone") || myOrders.phoneFor(id);
+  const { customer } = useStore();
+  const phone = params.get("phone") || "";
+  const canOpen = Boolean(customer || phone);
   const justPlaced = params.get("placed") === "1";
   const [order, setOrder] = useState(null);
   const [error, setError] = useState("");
 
   const load = useCallback(async (quiet) => {
-    if (!phone) return;
+    if (!canOpen) return;
     try {
-      setOrder(await api(`/orders/${id}?phone=${encodeURIComponent(phone)}`));
+      setOrder(await api(`/orders/${id}${phone ? `?phone=${encodeURIComponent(phone)}` : ""}`, { auth: "customer-if-any" }));
       setError("");
     } catch (e) {
       if (!quiet) { setOrder(null); setError(e.message); }
     }
-  }, [id, phone]);
+  }, [id, phone, canOpen]);
 
   useEffect(() => { setOrder(null); setError(""); load(false); }, [load]);
   useInterval(useCallback(() => load(true), [load]), 12000); // pick up status changes made in the admin panel
 
-  if (!phone || error) return (
+  if (!canOpen || error) return (
     <div className="wrap" style={{ maxWidth: 640 }}>
       <h1 className="page-title">Find your order</h1>
       {error && <ErrorNote message={error} />}
+      {!customer && <p className="muted" style={{ marginTop: 12 }}><Link to={accountLink(`/order/${id}`, "orders", "signin")}>Sign in</Link> to open your own orders, or use the form below.</p>}
       <div style={{ marginTop: 18 }}><TrackForm initialId={id} /></div>
     </div>
   );
   if (!order) return <Loading label="Loading your order" />;
 
   async function cancel() {
-    try { setOrder(await api(`/orders/${id}/cancel`, { method: "POST", body: { phone } })); }
+    try { setOrder(await api(`/orders/${id}/cancel`, { method: "POST", body: { phone: phone || null }, auth: "customer-if-any" })); }
     catch (e) { setError(e.message); }
   }
 
@@ -103,7 +107,7 @@ export function OrderPage() {
       {justPlaced && order.status !== "cancelled" && (
         <div className="placed-note" role="status">
           <b>Order placed. Thank you, {order.customer.name.split(" ")[0]}.</b>
-          Your order number is {order.id}. Keep it with your mobile number to track the delivery.
+          Your order number is {order.id}. You can follow the delivery any time under My orders.
         </div>
       )}
       <div className="order-head">
@@ -156,18 +160,28 @@ export function OrderPage() {
 }
 
 export function MyOrders() {
-  const mine = myOrders.list();
-  const { data: orders, loading } = useAsync(
-    () => Promise.all(mine.map((m) => api(`/orders/${m.id}?phone=${m.phone}`).catch(() => null)))
-      .then((list) => list.filter((o) => o && o.status !== "awaiting_payment" && o.payment.status !== "failed")),
-    [],
+  const { customer } = useStore();
+  const { data: orders, error, loading, reload } = useAsync(
+    () => (customer ? api("/account/orders", { auth: "customer" }) : Promise.resolve([])),
+    [customer?.id],
   );
   return (
     <div className="wrap" style={{ maxWidth: 820 }}>
       <h1 className="page-title">My orders</h1>
       <div style={{ marginTop: 18, display: "grid", gap: 14 }}>
-        {loading && !orders ? <Loading label="Loading your orders" />
-          : orders.length === 0 ? <div className="panel muted">No orders have been placed from this phone or computer yet. Use the form below to track an order placed elsewhere.</div>
+        {!customer ? (
+          <div className="panel">
+            <p style={{ margin: 0 }}>Sign in to see the orders placed from your account.</p>
+            <p style={{ margin: "14px 0 0" }}><Link className="btn" to={accountLink("/orders", "orders", "signin")}>Sign in</Link></p>
+          </div>
+        ) : error ? <ErrorNote message={error} onRetry={reload} />
+          : loading && !orders ? <Loading label="Loading your orders" />
+          : orders.length === 0 ? (
+            <div className="panel">
+              <p className="muted" style={{ margin: 0 }}>You have not placed an order yet.</p>
+              <p style={{ margin: "14px 0 0" }}><Link className="btn" to="/shop">Go to the shop</Link></p>
+            </div>
+          )
           : orders.map((o) => (
             <Link className="panel order-card" key={o.id} to={`/order/${o.id}`} style={{ marginTop: 0 }}>
               <div>

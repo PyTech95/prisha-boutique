@@ -129,7 +129,8 @@ def confirm_placed(db, order: dict) -> dict:
     return order
 
 
-def create_order(db, data) -> dict:
+def create_order(db, data, account: dict) -> dict:
+    """Place an order for the signed-in customer `account`."""
     q = quote(db, data.items, data.couponCode)
     if q["problems"]:
         raise HTTPException(409, q["problems"][0])
@@ -137,7 +138,9 @@ def create_order(db, data) -> dict:
     reserve_stock(db, lines)
     cod = data.payMethod == "cod"
     order = {
-        "_id": f"PB{next_seq(db, 'order')}", "createdAt": now_ms(), "customer": data.customer.model_dump(), "items": lines,
+        "_id": f"PB{next_seq(db, 'order')}", "createdAt": now_ms(),
+        "customerId": account["_id"], "customerEmail": account["email"],
+        "customer": data.customer.model_dump(), "items": lines,
         "subtotal": q["subtotal"], "discount": q["discount"], "coupon": q["coupon"], "shipping": q["shipping"], "total": q["total"],
         "payment": {"method": data.payMethod, "gateway": "cod" if cod else "demo", "gatewayOrderId": "", "status": "pending", "ref": ""},
         "status": "awaiting_payment", "timeline": [], "assignedTo": None, "courier": None,
@@ -149,6 +152,7 @@ def create_order(db, data) -> dict:
             release_stock(db, lines)
             raise HTTPException(502, "The payment service did not respond. Try again, or choose cash on delivery.")
     db.orders.insert_one(order)
+    db.customers.update_one({"_id": account["_id"]}, {"$set": {"address": order["customer"]}})  # prefilled at the next checkout
     return confirm_placed(db, order) if cod else order
 
 

@@ -60,14 +60,17 @@ ORDERS = [
     ("PB10002", 48, "out", "A003", "Anjali Verma", "Gaya", [(3, "Free size", 1)], "card", "WELCOME10"),
     ("PB10003", 26, "dispatched", "A002", "Kavita Singh", "Ranchi", [(11, "L", 1), (20, "Free size", 2)], "cod", None),
     ("PB10004", 8, "packed", "A003", "Sunita Devi", "Patna", [(7, "M", 1)], "netbanking", None),
-    ("PB10005", 3, "confirmed", "A002", "Ritu Kumari", "Bhagalpur", [(5, "Free size", 1), (19, "Free size", 3)], "upi", None),
+    ("PB10005", 3, "confirmed", "A002", "Priya Sharma", "Patna", [(5, "Free size", 1), (19, "Free size", 3)], "upi", None),
     ("PB10006", 0.5, "placed", None, "Pooja Gupta", "Darbhanga", [(12, "S", 1)], "cod", None),
     ("PB10007", 30, "cancelled", "A003", "Meena Jha", "Patna", [(1, "Free size", 1)], "upi", None),
 ]
 
 ADMINS = [("A001", "Owner", "superadmin", "super"), ("A002", "Neha", "neha", "admin"), ("A003", "Rohit", "rohit", "admin")]
 
-DEMO_COLLECTIONS = ["products", "orders", "purchases", "admins", "coupons", "settings", "counters"]
+# The sample customer account. Sample orders in her name appear under "My orders" when she signs in.
+DEMO_CUSTOMER = {"_id": "C0001", "name": "Priya Sharma", "email": "priya@example.com"}
+
+DEMO_COLLECTIONS = ["products", "orders", "purchases", "admins", "customers", "coupons", "settings", "counters"]
 
 
 def pid(n: int) -> str:
@@ -117,8 +120,10 @@ def build(now: int) -> dict:
         if cancelled:
             timeline.append({"status": "cancelled", "at": int(created + gap * 2), "by": admin_name[admin], "note": "Cancelled on customer request"})
         cod = method == "cod"
+        mine = customer == DEMO_CUSTOMER["name"]
         orders.append({
             "_id": oid, "createdAt": created,
+            "customerId": DEMO_CUSTOMER["_id"] if mine else None, "customerEmail": DEMO_CUSTOMER["email"] if mine else "",
             "customer": {"name": customer, "phone": f"90000000{10 + n}", "address": f"House {12 + n * 7}, Sample Colony",
                          "city": city, "state": "Bihar", "pincode": f"8000{10 + n}"},
             "items": lines, "subtotal": subtotal, "discount": discount, "coupon": coupon, "shipping": shipping,
@@ -137,11 +142,14 @@ def build(now: int) -> dict:
         for aid, name, username, role in ADMINS
     ]
 
+    customers = [{**DEMO_CUSTOMER, "passwordHash": password_hash, "address": None, "createdAt": now - 20 * DAY}]
+
     return {
         "products": list(products.values()),
         "purchases": purchases,
         "orders": orders,
         "admins": admins,
+        "customers": customers,
         "coupons": [
             {"_id": "WELCOME10", "percent": 10, "minTotal": 999, "active": True},
             {"_id": "FESTIVE15", "percent": 15, "minTotal": 2999, "active": False},
@@ -153,6 +161,7 @@ def build(now: int) -> dict:
         "counters": [
             {"_id": "order", "seq": 10007}, {"_id": "purchase", "seq": 1003},
             {"_id": "product", "seq": len(PRODUCTS)}, {"_id": "admin", "seq": len(ADMINS)},
+            {"_id": "customer", "seq": 1},
         ],
     }
 

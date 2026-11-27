@@ -4,12 +4,13 @@ import { ErrorNote, Img, Loading } from "../components.jsx";
 import { api } from "../lib/api.js";
 import { money, useAsync } from "../lib/format.js";
 import { Price } from "./ProductCard.jsx";
-import { useStore } from "./StoreContext.jsx";
+import { pendingAdd, useAccountGate, useStore } from "./StoreContext.jsx";
 
 export default function ProductPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { addToCart, config } = useStore();
+  const { addToCart, config, customer } = useStore();
+  const askToSignIn = useAccountGate();
   const { data: product, error, loading } = useAsync(() => api(`/products/${id}`), [id]);
   const [size, setSize] = useState("");
   const [qty, setQty] = useState(1);
@@ -34,6 +35,11 @@ export default function ProductPage() {
   const low = !out && product.stock <= 3;
 
   const add = (thenCheckout) => {
+    if (!customer) { // an account comes first; a chosen size is remembered and added after sign-in
+      if (size) pendingAdd.set(product, size, qty, thenCheckout);
+      askToSignIn("cart");
+      return;
+    }
     if (!size) { setNeedSize(true); return; }
     addToCart(product, size, qty);
     if (thenCheckout) navigate("/checkout");
@@ -77,6 +83,7 @@ export default function ProductPage() {
           <button type="button" className="btn btn-line" disabled={out} onClick={() => add(false)}>Add to cart</button>
           <button type="button" className="btn" disabled={out} onClick={() => add(true)}>Buy now</button>
         </div>
+        {!customer && !out && <p className="small muted" style={{ marginTop: 10 }}>You will be asked to create an account or sign in first.</p>}
 
         <ul className="facts">
           <li><span>Fabric</span><span>{product.fabric || "—"}</span></li>

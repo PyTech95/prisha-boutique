@@ -8,6 +8,7 @@ import Shop from "./Shop.jsx";
 import ProductPage from "./ProductPage.jsx";
 import CartPage from "./CartPage.jsx";
 import Checkout from "./Checkout.jsx";
+import AccountPage from "./AccountPage.jsx";
 import { MyOrders, OrderPage } from "./OrderPages.jsx";
 
 const BagIcon = () => (
@@ -21,8 +22,14 @@ const BoxIcon = () => (
   </svg>
 );
 
+const UserIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" />
+  </svg>
+);
+
 function Header() {
-  const { config, count } = useStore();
+  const { config, count, customer } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
@@ -42,6 +49,9 @@ function Header() {
             <button type="submit">Search</button>
           </form>
           <nav className="hdr-links" aria-label="Account">
+            <Link className="hdr-link" to="/account" aria-label={customer ? `My account, signed in as ${customer.name}` : "Sign in or create an account"}>
+              <UserIcon /><span className="label">{customer ? customer.name.split(" ")[0] : "Sign in"}</span>
+            </Link>
             <Link className="hdr-link" to="/orders"><BoxIcon /><span className="label">My orders</span></Link>
             <Link className="hdr-link" to="/cart" aria-label={`Cart, ${count} items`}><BagIcon /><span className="label">Cart</span>{count > 0 && <span className="cart-count">{count}</span>}</Link>
           </nav>
@@ -69,6 +79,7 @@ function Footer() {
         </div>
         <nav aria-label="Footer">
           <Link to="/shop">Shop</Link>
+          <Link to="/account">My account</Link>
           <Link to="/orders">My orders</Link>
           <Link to="/orders">Track an order</Link>
           <Link to="/admin">Staff login</Link>
@@ -106,6 +117,7 @@ export default function StoreApp() {
             <Route path="product/:id" element={<ProductPage />} />
             <Route path="cart" element={<CartPage />} />
             <Route path="checkout" element={<Checkout />} />
+            <Route path="account" element={<AccountPage />} />
             <Route path="orders" element={<MyOrders />} />
             <Route path="order/:id" element={<OrderPage />} />
             <Route path="*" element={<NotFound />} />

@@ -2,7 +2,9 @@
 
 Collections
     products   _id "P0001"   name, category, price, mrp, image, fabric, desc, sizes[], opening, sold, stock, active, createdAt
-    orders     _id "PB10001" customer{}, items[], subtotal, discount, coupon, shipping, total, payment{}, status, timeline[], assignedTo, courier
+    orders     _id "PB10001" customerId, customerEmail, customer{} (delivery address), items[], subtotal, discount, coupon, shipping,
+                             total, payment{}, status, timeline[], assignedTo, courier
+    customers  _id "C0001"   name, email (unique, lower case), passwordHash, address{} (last delivery address), createdAt
     purchases  _id "PO-1001" supplier, city, orderedOn, expectedOn, receivedOn, status, note, items[{productId, qty, received}]
     admins     _id "A001"    name, username, passwordHash, role ("super" | "admin"), active, createdAt
     coupons    _id code      percent, minTotal, active
@@ -41,6 +43,8 @@ def ensure_indexes(db):
     db.admins.create_index([("username", ASCENDING)], unique=True)
     db.orders.create_index([("createdAt", DESCENDING)])
     db.orders.create_index([("assignedTo", ASCENDING), ("status", ASCENDING)])
+    db.orders.create_index([("customerId", ASCENDING), ("createdAt", DESCENDING)])
+    db.customers.create_index([("email", ASCENDING)], unique=True)
     db.products.create_index([("category", ASCENDING), ("active", ASCENDING)])
 
 

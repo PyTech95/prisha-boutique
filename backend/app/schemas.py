@@ -5,6 +5,7 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 PHONE = re.compile(r"^[6-9]\d{9}$")
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 
 
 def clean_phone(value: str) -> str:
@@ -14,6 +15,40 @@ def clean_phone(value: str) -> str:
     if not PHONE.match(digits):
         raise ValueError("Enter a 10-digit mobile number.")
     return digits
+
+
+def clean_email(value: str) -> str:
+    email = (value or "").strip().lower()
+    if len(email) > 254 or not EMAIL.match(email):
+        raise ValueError("Enter a valid email address.")
+    return email
+
+
+class RegisterIn(BaseModel):
+    """A customer creating their account."""
+    name: str = Field(min_length=2, max_length=80)
+    email: str
+    password: str = Field(min_length=8, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        return " ".join(v.split())
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        return clean_email(v)
+
+
+class CustomerLoginIn(BaseModel):
+    email: str
+    password: str = Field(max_length=100)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        return (v or "").strip().lower()
 
 
 class CartItem(BaseModel):
@@ -56,7 +91,7 @@ class OrderIn(BaseModel):
 
 
 class PaymentIn(BaseModel):
-    phone: str
+    phone: Optional[str] = None  # not needed when the customer who placed the order is signed in
     result: Literal["success", "failed"] = "success"  # used by the test payment screen
     razorpay_order_id: Optional[str] = None
     razorpay_payment_id: Optional[str] = None
@@ -64,7 +99,7 @@ class PaymentIn(BaseModel):
 
 
 class PhoneIn(BaseModel):
-    phone: str
+    phone: Optional[str] = None  # not needed when the customer who placed the order is signed in
 
 
 class LoginIn(BaseModel):

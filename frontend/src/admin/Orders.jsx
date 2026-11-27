@@ -151,6 +151,7 @@ export function OrderDetail() {
               <div className="card-body">
                 <dl className="kv">
                   <dt>Name</dt><dd>{order.customer.name}</dd>
+                  {order.customerEmail && <><dt>Account</dt><dd><a href={`mailto:${order.customerEmail}`}>{order.customerEmail}</a></dd></>}
                   <dt>Mobile</dt><dd><a href={`tel:${order.customer.phone}`}>{order.customer.phone}</a></dd>
                   <dt>Address</dt><dd>{order.customer.address}, {order.customer.city}, {order.customer.state} {order.customer.pincode}</dd>
                   <dt>Placed</dt><dd>{fmtDateTime(order.createdAt)}</dd>

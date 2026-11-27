@@ -92,7 +92,7 @@ def list_orders(status: Optional[str] = None, q: Optional[str] = None, admin=Dep
     query["status"] = status if status and status != "all" else {"$ne": "awaiting_payment"}
     if q and q.strip():
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
-        query["$or"] = [{"_id": rx}, {"customer.name": rx}, {"customer.phone": rx}]
+        query["$or"] = [{"_id": rx}, {"customer.name": rx}, {"customer.phone": rx}, {"customerEmail": rx}]
     names = _admin_names(db)
     return [_order_out(o, names) for o in db.orders.find(query).sort("createdAt", -1).limit(200)]
 

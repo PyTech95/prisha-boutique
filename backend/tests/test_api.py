@@ -39,15 +39,25 @@ def stock_of(api, pid):
     return api.get(f"/api/products/{pid}").json()["stock"]
 
 
-def place(api, items, method="cod", coupon=None, customer=None):
+def shopper(api, email="test@example.com", name="Test Customer", password="shop-pass-1"):
+    """Login headers for a customer account, creating the account the first time it is asked for."""
+    r = api.post("/api/account/register", json={"name": name, "email": email, "password": password})
+    if r.status_code == 409:
+        r = api.post("/api/account/login", json={"email": email, "password": password})
+    assert r.status_code in (200, 201), r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def place(api, items, method="cod", coupon=None, customer=None, headers=None):
     body = {"customer": customer or CUSTOMER, "items": items, "payMethod": method, "couponCode": coupon}
-    return api.post("/api/orders", json=body)
+    return api.post("/api/orders", json=body, headers=headers or shopper(api))
 
 
 # ------------------------------------------------------------------------------- shop
 def test_catalogue_and_filters(api):
     cfg = api.get("/api/config").json()
     assert cfg["payment"]["mode"] == "demo" and len(cfg["categories"]) == 5 and len(cfg["demoLogins"]) == 3
+    assert cfg["demoCustomer"]["email"] == "priya@example.com"
     all_products = api.get("/api/products").json()
     assert len(all_products) == 20 and "opening" not in all_products[0]
     sarees = api.get("/api/products", params={"category": "Sarees"}).json()
@@ -130,6 +140,77 @@ def test_customer_cancel_restores_stock(api):
     assert r.status_code == 200 and r.json()["status"] == "cancelled" and not r.json()["canCancel"]
     assert stock_of(api, "P0018") == before
     assert api.post(f"/api/orders/{oid}/cancel", json={"phone": "9876543210"}).status_code == 409
+
+
+# --------------------------------------------------------------------------- accounts
+def test_create_account_and_sign_in(api):
+    r = api.post("/api/account/register", json={"name": "  Asha   Rani ", "email": " Asha@Example.com ", "password": "long-enough-1"})
+    assert r.status_code == 201, r.text
+    me = r.json()["customer"]
+    assert me == {"id": "C0002", "name": "Asha Rani", "email": "asha@example.com", "address": None}
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert api.get("/api/account/me", headers=headers).json() == me
+    assert api.get("/api/account/orders", headers=headers).json() == []
+
+    again = api.post("/api/account/register", json={"name": "Someone Else", "email": "ASHA@example.com", "password": "long-enough-2"})
+    assert again.status_code == 409 and "already exists" in again.json()["detail"]
+    short = api.post("/api/account/register", json={"name": "Asha", "email": "a2@example.com", "password": "short"})
+    assert short.status_code == 422 and "password" in short.json()["detail"]
+    bad = api.post("/api/account/register", json={"name": "Asha", "email": "not-an-email", "password": "long-enough-1"})
+    assert bad.status_code == 422 and "valid email" in bad.json()["detail"]
+
+    assert api.post("/api/account/login", json={"email": "asha@example.com", "password": "wrong-password"}).status_code == 401
+    assert api.post("/api/account/login", json={"email": "nobody@example.com", "password": "long-enough-1"}).status_code == 401
+    ok = api.post("/api/account/login", json={"email": "Asha@example.com", "password": "long-enough-1"})
+    assert ok.status_code == 200 and ok.json()["customer"]["id"] == "C0002" and "passwordHash" not in ok.text
+
+    # a customer login is not a staff login, and the other way round
+    assert api.get("/api/account/me").status_code == 401
+    assert api.get("/api/admin/orders", headers=headers).status_code == 401
+    assert api.get("/api/account/me", headers=token(api)).status_code == 401
+
+
+def test_order_needs_an_account(api):
+    before = stock_of(api, "P0013")
+    body = {"customer": CUSTOMER, "items": [{"productId": "P0013", "qty": 1, "size": "M"}], "payMethod": "cod", "couponCode": None}
+    r = api.post("/api/orders", json=body)
+    assert r.status_code == 401 and "Sign in" in r.json()["detail"]
+    assert api.post("/api/orders", json=body, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+    assert api.post("/api/orders", json=body, headers=token(api)).status_code == 401  # staff logins cannot shop
+    assert stock_of(api, "P0013") == before  # nothing was reserved
+
+    asha, bina = shopper(api, "asha@example.com"), shopper(api, "bina@example.com")
+    oid = place(api, body["items"], headers=asha).json()["order"]["id"]
+    paid = place(api, [{"productId": "P0001", "qty": 1}], method="upi", headers=asha).json()["order"]["id"]
+    assert api.post(f"/api/orders/{paid}/payment", json={"result": "success"}, headers=asha).json()["payment"]["status"] == "paid"
+    unpaid = place(api, [{"productId": "P0018", "qty": 1}], method="card", headers=asha).json()["order"]["id"]
+
+    # "My orders" shows this account's orders only, newest first, without the one still waiting for payment
+    assert [o["id"] for o in api.get("/api/account/orders", headers=asha).json()] == [paid, oid]
+    assert api.get("/api/account/orders", headers=bina).json() == []
+    assert api.get("/api/account/orders").status_code == 401
+
+    # the owner opens the order without a mobile number; anyone else needs the number given at checkout
+    assert api.get(f"/api/orders/{oid}", headers=asha).json()["id"] == oid
+    assert api.get(f"/api/orders/{oid}", headers=bina).status_code == 404
+    assert api.get(f"/api/orders/{oid}").status_code == 404
+    assert api.get(f"/api/orders/{oid}", params={"phone": "9876543210"}, headers=bina).status_code == 200
+    assert api.post(f"/api/orders/{unpaid}/payment", json={"result": "success"}, headers=bina).status_code == 404
+    assert api.post(f"/api/orders/{oid}/cancel", json={}, headers=bina).status_code == 404
+    assert api.post(f"/api/orders/{oid}/cancel", json={}, headers=asha).json()["status"] == "cancelled"
+
+    # staff see which account placed the order and can search by its email; the address is kept for the next checkout
+    boss = token(api)
+    assert api.get(f"/api/admin/orders/{paid}", headers=boss).json()["customerEmail"] == "asha@example.com"
+    assert paid in [o["id"] for o in api.get("/api/admin/orders", params={"q": "asha@example"}, headers=boss).json()]
+    assert api.get("/api/account/me", headers=asha).json()["address"]["pincode"] == "800001"
+
+
+def test_sample_customer_has_orders(api):
+    r = api.post("/api/account/login", json={"email": "priya@example.com", "password": "demo123"})
+    assert r.status_code == 200 and r.json()["customer"]["name"] == "Priya Sharma"
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert [o["id"] for o in api.get("/api/account/orders", headers=headers).json()] == ["PB10005", "PB10001"]
 
 
 # ------------------------------------------------------------------------------ admin

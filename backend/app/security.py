@@ -1,4 +1,4 @@
-"""Password hashing, login tokens and the FastAPI dependencies that guard admin routes."""
+"""Password hashing, login tokens and the FastAPI dependencies that guard admin and customer routes."""
 import hashlib
 import hmac
 import os
@@ -30,20 +30,29 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def make_token(admin_id: str) -> str:
-    payload = {"sub": admin_id, "exp": int(time.time()) + settings.token_hours * 3600}
+def make_token(subject_id: str, kind: str = "admin") -> str:
+    """kind is "admin" (staff) or "customer". A token of one kind is never accepted for the other."""
+    life = settings.customer_token_days * 86400 if kind == "customer" else settings.token_hours * 3600
+    payload = {"sub": subject_id, "typ": kind, "exp": int(time.time()) + life}
     return jwt.encode(payload, settings.secret_key, algorithm="HS256")
 
 
-def current_admin(creds: HTTPAuthorizationCredentials = Depends(_bearer)):
-    """Any signed-in, active admin. Raises 401 otherwise."""
+def _read_token(creds, kind: str) -> str:
+    """Return the id inside a valid token of the given kind. Raises 401 otherwise."""
     if creds is None:
         raise HTTPException(401, "Sign in to continue.")
     try:
         payload = jwt.decode(creds.credentials, settings.secret_key, algorithms=["HS256"])
     except jwt.PyJWTError:
         raise HTTPException(401, "Your session has ended. Sign in again.")
-    admin = get_db().admins.find_one({"_id": payload.get("sub")})
+    if payload.get("typ", "admin") != kind:  # tokens issued before customer accounts existed have no "typ"
+        raise HTTPException(401, "Sign in to continue.")
+    return payload.get("sub")
+
+
+def current_admin(creds: HTTPAuthorizationCredentials = Depends(_bearer)):
+    """Any signed-in, active admin. Raises 401 otherwise."""
+    admin = get_db().admins.find_one({"_id": _read_token(creds, "admin")})
     if not admin or not admin.get("active"):
         raise HTTPException(401, "This login is no longer active.")
     return admin
@@ -53,3 +62,21 @@ def super_admin(admin=Depends(current_admin)):
     if admin["role"] != "super":
         raise HTTPException(403, "Only the super admin can do this.")
     return admin
+
+
+def current_customer(creds: HTTPAuthorizationCredentials = Depends(_bearer)):
+    """The signed-in customer. Raises 401 when nobody is signed in or the account no longer exists."""
+    customer = get_db().customers.find_one({"_id": _read_token(creds, "customer")})
+    if not customer:
+        raise HTTPException(401, "Sign in again to continue.")
+    return customer
+
+
+def optional_customer(creds: HTTPAuthorizationCredentials = Depends(_bearer)):
+    """The signed-in customer, or None. Used where an order can also be opened with its mobile number."""
+    if creds is None:
+        return None
+    try:
+        return current_customer(creds)
+    except HTTPException:
+        return None

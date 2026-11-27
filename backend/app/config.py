@@ -24,9 +24,12 @@ class Settings:
     # Admin login tokens
     secret_key: str = os.getenv("SECRET_KEY", "change-me-before-going-live-use-a-long-random-string")
     token_hours: int = int(os.getenv("TOKEN_HOURS", "12"))
+    # Customers stay signed in on their own phone or computer for this many days
+    customer_token_days: int = int(os.getenv("CUSTOMER_TOKEN_DAYS", "30"))
 
-    # Demo mode: sample data is created on first start, the login page lists the demo
+    # Demo mode: sample data is created on first start, the sign-in pages list the demo
     # logins, and the super admin can reset the data. Switch off for a real shop.
+    # DEMO_ADMIN_PASSWORD is the password of every demo login (staff and the sample customer).
     demo_mode: bool = _flag("DEMO_MODE", "true")
     demo_admin_password: str = os.getenv("DEMO_ADMIN_PASSWORD", "demo123")
 

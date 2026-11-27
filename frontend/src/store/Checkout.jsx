@@ -4,7 +4,7 @@ import { ErrorNote, Field, Img, Loading, Modal } from "../components.jsx";
 import { api } from "../lib/api.js";
 import { money, PAY_METHOD } from "../lib/format.js";
 import { Summary, useQuote } from "./CartPage.jsx";
-import { myOrders, savedCustomer, useStore } from "./StoreContext.jsx";
+import { accountLink, useStore } from "./StoreContext.jsx";
 
 const EMPTY = { name: "", phone: "", address: "", city: "", state: "Bihar", pincode: "" };
 const METHODS = [
@@ -38,9 +38,10 @@ function loadRazorpay() {
 
 export default function Checkout() {
   const navigate = useNavigate();
-  const { cart, coupon, clearCart } = useStore();
+  const { cart, coupon, customer, clearCart, rememberAddress } = useStore();
   const { data: quote, error: quoteError, reload } = useQuote();
-  const [form, setForm] = useState(() => ({ ...EMPTY, ...(savedCustomer.get() || {}) }));
+  // Start from the address of the last order, or just the account name for a first order.
+  const [form, setForm] = useState(() => ({ ...EMPTY, name: customer?.name || "", ...(customer?.address || {}) }));
   const [method, setMethod] = useState("upi");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -49,6 +50,7 @@ export default function Checkout() {
   const placed = useRef(false);
 
   if (!cart.length && !placed.current) return <Navigate to="/cart" replace />;
+  if (!customer) return <Navigate to={accountLink("/checkout", "checkout")} replace />; // orders need an account
   if (quoteError) return <ErrorNote message={quoteError} onRetry={reload} />;
   if (!quote) return <Loading label="Preparing checkout" />;
 
@@ -65,7 +67,7 @@ export default function Checkout() {
     if (settling.current) return;
     settling.current = true;
     try {
-      const order = await api(`/orders/${res.order.id}/payment`, { method: "POST", body: { phone: res.order.customer.phone, ...body } });
+      const order = await api(`/orders/${res.order.id}/payment`, { method: "POST", body, auth: "customer" });
       setPending(null);
       if (order.status === "cancelled") setError("The payment was not completed, so no order was placed. Your cart is unchanged.");
       else finish(order);
@@ -84,7 +86,7 @@ export default function Checkout() {
       new window.Razorpay({
         key: res.payment.keyId, order_id: res.payment.gatewayOrderId, amount: res.payment.amount * 100, currency: "INR",
         name: "Prisha Boutique", description: `Order ${res.order.id}`, theme: { color: "#8e1b45" },
-        prefill: { name: res.order.customer.name, contact: res.order.customer.phone },
+        prefill: { name: res.order.customer.name, email: customer.email, contact: res.order.customer.phone },
         handler: (r) => settle(res, { result: "success", ...r }),
         modal: { ondismiss: () => settle(res, { result: "failed" }) },
       }).open();
@@ -101,9 +103,8 @@ export default function Checkout() {
     setError("");
     setBusy(true);
     try {
-      const res = await api("/orders", { method: "POST", body: { customer: form, items: cart, couponCode: coupon || null, payMethod: method } });
-      savedCustomer.set(res.order.customer);
-      myOrders.add(res.order.id, res.order.customer.phone);
+      const res = await api("/orders", { method: "POST", auth: "customer", body: { customer: form, items: cart, couponCode: coupon || null, payMethod: method } });
+      rememberAddress(res.order.customer);
       if (!res.payment) finish(res.order);                               // cash on delivery
       else if (res.payment.mode === "razorpay") await openRazorpay(res); // live payment screen
       else setPending(res);                                              // built-in test payment screen
@@ -119,13 +120,14 @@ export default function Checkout() {
   return (
     <div className="wrap">
       <h1 className="page-title">Checkout</h1>
+      <p className="muted small">Ordering as {customer.name} ({customer.email}). <Link to="/account">Not you?</Link></p>
       <form className="two-col" onSubmit={submit} noValidate>
         <div>
           <div className="panel">
             <h2>Delivery address</h2>
             <div className="form-grid">
               <Field label="Full name"><input value={form.name} onChange={set("name")} autoComplete="name" required /></Field>
-              <Field label="Mobile number" hint="We use it for delivery updates and to find your order."><input value={form.phone} onChange={set("phone")} type="tel" inputMode="tel" autoComplete="tel" required /></Field>
+              <Field label="Mobile number" hint="We use it for delivery updates."><input value={form.phone} onChange={set("phone")} type="tel" inputMode="tel" autoComplete="tel" required /></Field>
               <Field label="House number and street" className="span-2"><input value={form.address} onChange={set("address")} autoComplete="street-address" required /></Field>
               <Field label="City"><input value={form.city} onChange={set("city")} autoComplete="address-level2" required /></Field>
               <Field label="State"><input value={form.state} onChange={set("state")} autoComplete="address-level1" required /></Field>
